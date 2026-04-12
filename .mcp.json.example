@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ccwm": {
+      "command": "node",
+      "args": ["C:/path/to/cc-wechat-multiplex/dist/bin/mcp.js"]
+    }
+  }
+}
