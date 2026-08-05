@@ -119,13 +119,26 @@ export class RouterDaemon {
         );
         return;
       }
+      case "outbound-media": {
+        const sendPromise = this.channel.sendMedia(msg.filePath, msg.to, {
+          ...(msg.kind ? { kind: msg.kind } : {}),
+          ...(msg.caption !== undefined ? { caption: msg.caption } : {}),
+        });
+        void sendPromise.catch((err) =>
+          this.logger.error("channel sendMedia failed", {
+            err: String(err),
+            filePath: msg.filePath,
+          })
+        );
+        return;
+      }
       default:
         this.logger.warn("unexpected ipc msg from window", { type: msg.type });
     }
   }
 
   private handleRegister(conn: IpcConnection, msg: RegisterMsg): void {
-    const result = this.registry.register({
+    let result = this.registry.register({
       name: msg.name,
       cwd: msg.cwd,
       pid: msg.pid,
@@ -134,6 +147,27 @@ export class RouterDaemon {
       send: (m) => conn.send(m),
       close: () => conn.close(),
     });
+    if (result.kind === "duplicate-name") {
+      // Likely a reconnect from the same window where the old socket's close
+      // event hasn't been processed yet. Evict the stale entry and accept the
+      // new connection so reconnects always succeed.
+      const existingConnId = this.connByWindowName.get(msg.name);
+      this.registry.unregister(msg.name);
+      if (existingConnId) this.connByWindowName.delete(msg.name);
+      this.core.onWindowRemoved(msg.name);
+      this.logger.info("evicted stale registration for reconnect", {
+        name: msg.name,
+      });
+      result = this.registry.register({
+        name: msg.name,
+        cwd: msg.cwd,
+        pid: msg.pid,
+        registeredAt: Date.now(),
+        lastSeen: Date.now(),
+        send: (m) => conn.send(m),
+        close: () => conn.close(),
+      });
+    }
     if (result.kind === "ok") {
       this.connByWindowName.set(msg.name, conn.id);
       conn.send({

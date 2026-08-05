@@ -7,6 +7,7 @@ import {
   CHANNEL_VERSION,
   type GetUpdatesReq,
   type GetUpdatesResp,
+  type MessageItem,
   type SendMessageReq,
   type SendMessageResp,
   type WeixinMessage,
@@ -180,19 +181,25 @@ export interface SendMessageParams {
   token: string;
   toUserId: string;
   contextToken: string;
-  text: string;
+  /** Text convenience: builds a TEXT item. Omit when passing explicit items. */
+  text?: string;
+  /** Explicit message items (media etc.). Mutually exclusive with text. */
+  items?: MessageItem[];
   signal?: AbortSignal;
 }
 
 export async function sendMessage(params: SendMessageParams): Promise<void> {
   const clientId = crypto.randomUUID();
+  const itemList = params.items && params.items.length > 0
+    ? params.items
+    : [{ type: 1, text_item: { text: params.text ?? "" } }];
   const msg: WeixinMessage = {
     from_user_id: "",
     to_user_id: params.toUserId,
     client_id: clientId,
     message_type: 2, // BOT
     message_state: 2, // FINISH
-    item_list: [{ type: 1, text_item: { text: params.text } }],
+    item_list: itemList,
     context_token: params.contextToken,
   };
   const req: SendMessageReq = {
@@ -221,4 +228,67 @@ export async function sendMessage(params: SendMessageParams): Promise<void> {
       `sendmessage failed errcode=${resp.errcode} errmsg=${resp.errmsg ?? ""}`,
     );
   }
+}
+
+export interface GetUploadUrlParams {
+  baseUrl: string;
+  token: string;
+  filekey: string;
+  mediaType: number;
+  toUserId: string;
+  rawsize: number;
+  rawfilemd5: string;
+  filesize: number;
+  /** AES-128 key as hex string (16 bytes). */
+  aeskey: string;
+  signal?: AbortSignal;
+}
+
+export interface GetUploadUrlResp {
+  ret?: number;
+  errmsg?: string;
+  /** 原图上传加密参数 */
+  upload_param?: string;
+  /** 缩略图上传加密参数，无缩略图时为空 */
+  thumb_upload_param?: string;
+}
+
+/**
+ * Request a pre-signed CDN upload URL from the iLink CGI.
+ * https://github.com/.../@weixin-claw/core — ilink/bot/getuploadurl
+ */
+export async function getUploadUrl(
+  params: GetUploadUrlParams,
+): Promise<GetUploadUrlResp> {
+  const body: Record<string, unknown> = {
+    filekey: params.filekey,
+    media_type: params.mediaType,
+    to_user_id: params.toUserId,
+    rawsize: params.rawsize,
+    rawfilemd5: params.rawfilemd5,
+    filesize: params.filesize,
+    no_need_thumb: true,
+    aeskey: params.aeskey,
+  };
+  const req = {
+    ...body,
+    base_info: { channel_version: CHANNEL_VERSION },
+  };
+  const fetchOpts: ApiFetchParams = {
+    baseUrl: params.baseUrl,
+    endpoint: "ilink/bot/getuploadurl",
+    token: params.token,
+    body: req,
+    timeoutMs: STANDARD_TIMEOUT_MS,
+  };
+  if (params.signal) fetchOpts.signal = params.signal;
+  const text = await apiFetch(fetchOpts);
+  const resp = parseJson<GetUploadUrlResp>(text);
+  if (resp.ret !== undefined && resp.ret !== 0) {
+    throw makeError(
+      "E_HTTP",
+      `getuploadurl failed ret=${resp.ret} errmsg=${resp.errmsg ?? ""}`,
+    );
+  }
+  return resp;
 }

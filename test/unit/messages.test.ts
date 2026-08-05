@@ -67,3 +67,50 @@ describe("protocol/messages", () => {
     expect(() => parseIpcMessage({ type: "nonsense" })).toThrow();
   });
 });
+
+describe("protocol/messages outbound-media", () => {
+  it("parses minimal outbound-media", () => {
+    const m = parseIpcMessage({
+      type: "outbound-media",
+      filePath: "C:/tmp/x.jpg",
+      to: "u1",
+    });
+    expect(m.type).toBe("outbound-media");
+    if (m.type === "outbound-media") {
+      expect(m.filePath).toBe("C:/tmp/x.jpg");
+      expect(m.to).toBe("u1");
+      expect(m.kind).toBeUndefined();
+      expect(m.caption).toBeUndefined();
+    }
+  });
+
+  it("parses full outbound-media with kind and caption", () => {
+    const m = parseIpcMessage({
+      type: "outbound-media",
+      filePath: "D:/a/b.pdf",
+      to: "u2",
+      kind: "file",
+      caption: "报表来了",
+    });
+    if (m.type === "outbound-media") {
+      expect(m.kind).toBe("file");
+      expect(m.caption).toBe("报表来了");
+    }
+  });
+
+  it("rejects missing filePath", () => {
+    expect(() =>
+      parseIpcMessage({ type: "outbound-media", to: "u1" })
+    ).toThrow();
+  });
+
+  it("rejects invalid kind", () => {
+    expect(() =>
+      parseIpcMessage({
+        type: "outbound-media",
+        filePath: "x.png",
+        kind: "audio",
+      })
+    ).toThrow();
+  });
+});

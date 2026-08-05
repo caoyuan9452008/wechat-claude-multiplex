@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
@@ -7,6 +10,17 @@ import {
 import type { ServerNotification } from "@modelcontextprotocol/sdk/types.js";
 import type { IpcClient } from "./ipc-client.js";
 import { FileLogger } from "../util/logger.js";
+
+/** Infer a file extension (with dot) from a URL path. */
+function extFromUrl(url: string): string {
+  try {
+    const p = new URL(url).pathname;
+    const m = p.match(/\.[a-zA-Z0-9]{1,10}$/);
+    return m ? m[0].toLowerCase() : "";
+  } catch {
+    return "";
+  }
+}
 
 export interface McpChannelOptions {
   ipc: IpcClient;
@@ -98,6 +112,39 @@ export class McpChannelServer {
               required: ["note"],
             },
           },
+          {
+            name: "send_media",
+            description:
+              "发送本地文件到微信（图片/视频/普通文件）。自动按扩展名判断类型；也支持传入URL（会自动下载后发送）。图片≤10MB，视频/文件≤20MB。",
+            inputSchema: {
+              type: "object",
+              properties: {
+                user_id: {
+                  type: "string",
+                  description: "接收消息的微信用户 ID（从 channel meta 获取）",
+                },
+                file_path: {
+                  type: "string",
+                  description:
+                    "本地文件绝对路径，如 C:/tmp/xxx.xlsx（图片/视频/文件均支持）",
+                },
+                url: {
+                  type: "string",
+                  description: "或传入远程文件 URL，自动下载后发送（二选一）",
+                },
+                caption: {
+                  type: "string",
+                  description: "可选说明文字，会作为独立文本消息先发送",
+                },
+                kind: {
+                  type: "string",
+                  enum: ["image", "video", "file"],
+                  description: "可选，强制指定媒体类型；默认按扩展名判断",
+                },
+              },
+              required: ["user_id"],
+            },
+          },
         ],
       };
     });
@@ -143,6 +190,9 @@ export class McpChannelServer {
           this.logger.info("progress reported", { note: note.slice(0, 50) });
         }
         return { content: [{ type: "text" as const, text: "progress sent" }] };
+      }
+      if (req.params.name === "send_media") {
+        return this.handleSendMedia(req.params.arguments ?? {});
       }
       return {
         content: [
@@ -247,6 +297,76 @@ ${msg.text}
         }
       }
     });
+  }
+
+  private async handleSendMedia(args: Record<string, unknown>): Promise<{
+    content: { type: "text"; text: string }[];
+    isError?: boolean;
+  }> {
+    const user_id = String(args.user_id ?? "");
+    const filePath = String(args.file_path ?? "");
+    const url = String(args.url ?? "");
+    const caption = args.caption !== undefined ? String(args.caption) : undefined;
+    const kind = (args.kind as "image" | "video" | "file" | undefined) ?? undefined;
+
+    if (!user_id) {
+      return {
+        content: [{ type: "text" as const, text: "错误: send_media 需要 user_id" }],
+        isError: true,
+      };
+    }
+    if (!filePath && !url) {
+      return {
+        content: [
+          { type: "text" as const, text: "错误: 需要提供 file_path 或 url" },
+        ],
+        isError: true,
+      };
+    }
+
+    try {
+      let resolvedPath = filePath;
+      if (!resolvedPath && url) {
+        const tmpName = `media-${Date.now()}`;
+        const tmpDir = path.join(os.tmpdir(), "ccwm-media");
+        fs.mkdirSync(tmpDir, { recursive: true });
+        const res = await fetch(url);
+        if (!res.ok) {
+          throw new Error(`URL 下载失败: HTTP ${res.status}`);
+        }
+        const buf = Buffer.from(await res.arrayBuffer());
+        const ext = extFromUrl(url) || ".bin";
+        resolvedPath = path.join(tmpDir, `${tmpName}${ext}`);
+        fs.writeFileSync(resolvedPath, buf);
+        this.logger.info("media url downloaded", { url, bytes: buf.length });
+      }
+
+      this.ipc.send({
+        type: "outbound-media",
+        filePath: resolvedPath,
+        to: user_id,
+        ...(kind ? { kind } : {}),
+        ...(caption !== undefined ? { caption } : {}),
+      });
+      this.logger.info("send_media queued", {
+        user_id,
+        filePath: resolvedPath,
+        kind,
+        caption: caption ? caption.slice(0, 30) : undefined,
+      });
+      return {
+        content: [
+          { type: "text" as const, text: `已排队发送: ${resolvedPath}` },
+        ],
+      };
+    } catch (e) {
+      const errMsg = e instanceof Error ? e.message : String(e);
+      this.logger.error("send_media failed", { err: errMsg });
+      return {
+        content: [{ type: "text" as const, text: `发送失败: ${errMsg}` }],
+        isError: true,
+      };
+    }
   }
 
   private startProgressTimer(): void {

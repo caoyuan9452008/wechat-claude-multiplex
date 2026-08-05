@@ -22,6 +22,16 @@ export class MockChannelAdapter implements ChannelAdapter {
     this.sentTo.push(to === undefined ? { text } : { text, to });
   }
 
+  async sendMedia(
+    filePath: string,
+    to?: string,
+    opts?: { kind?: "image" | "video" | "file"; caption?: string },
+  ): Promise<void> {
+    if (!this.started) throw new Error("not started");
+    this.sent.push(`[media:${opts?.kind ?? "?"}] ${filePath}`);
+    this.sentTo.push(to === undefined ? { text: filePath } : { text: filePath, to });
+  }
+
   onMessage(h: InboundHandler): void {
     this.messageHandlers.push(h);
   }

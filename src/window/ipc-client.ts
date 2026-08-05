@@ -11,11 +11,11 @@ export interface IpcClientEvents {
 
 export class IpcClient extends EventEmitter {
   private socket: net.Socket | null = null;
-  private readonly decoder = new NdjsonDecoder();
+  private decoder = new NdjsonDecoder();
+  private pipePath: string | null = null;
 
   async connect(pipePath: string, timeoutMs = 5_000): Promise<void> {
     const socket = net.createConnection(pipePath);
-    this.socket = socket;
 
     await new Promise<void>((resolve, reject) => {
       const t = setTimeout(() => {
@@ -32,6 +32,33 @@ export class IpcClient extends EventEmitter {
       });
     });
 
+    this.pipePath = pipePath;
+    this.attachSocket(socket);
+  }
+
+  /**
+   * Take over `other`'s underlying socket. Used by reconnect logic so existing
+   * holders of this IpcClient (e.g. McpChannelServer) keep working while the
+   * physical connection is swapped out underneath.
+   */
+  adoptFrom(other: IpcClient): void {
+    const next = other.socket;
+    if (!next) throw new Error("cannot adopt: source IpcClient has no socket");
+    other.socket = null;
+    other.decoder = new NdjsonDecoder();
+    if (other.pipePath) this.pipePath = other.pipePath;
+    this.detachCurrentSocket();
+    this.decoder = new NdjsonDecoder();
+    this.attachSocket(next);
+  }
+
+  getPipePath(): string | null {
+    return this.pipePath;
+  }
+
+  private attachSocket(socket: net.Socket): void {
+    this.socket = socket;
+
     socket.on("data", (chunk) => {
       try {
         for (const raw of this.decoder.push(chunk)) {
@@ -41,18 +68,46 @@ export class IpcClient extends EventEmitter {
         this.emit("error", err instanceof Error ? err : new Error(String(err)));
       }
     });
-    socket.on("end", () => this.emit("disconnect"));
-    socket.on("close", () => this.emit("disconnect"));
+
+    const onDisconnect = () => {
+      if (this.socket === socket) {
+        this.socket = null;
+        this.emit("disconnect");
+      }
+    };
+    socket.on("end", onDisconnect);
+    socket.on("close", onDisconnect);
     socket.on("error", (err) => this.emit("error", err));
   }
 
+  private detachCurrentSocket(): void {
+    const s = this.socket;
+    if (!s) return;
+    s.removeAllListeners("data");
+    s.removeAllListeners("end");
+    s.removeAllListeners("close");
+    s.removeAllListeners("error");
+    try {
+      s.destroy();
+    } catch {
+      /* ignore */
+    }
+    this.socket = null;
+  }
+
   send(msg: IpcMessage): void {
-    if (!this.socket) throw new Error("not connected");
-    this.socket.write(encodeNdjson(msg));
+    const s = this.socket;
+    if (!s || s.destroyed) {
+      // Connection is down (likely awaiting reconnect). Drop the message
+      // silently — heartbeats are periodic and outbound replies during a
+      // disconnect window are vanishingly rare.
+      return;
+    }
+    s.write(encodeNdjson(msg));
   }
 
   close(): void {
-    this.socket?.destroy();
-    this.socket = null;
+    this.detachCurrentSocket();
+    this.pipePath = null;
   }
 }

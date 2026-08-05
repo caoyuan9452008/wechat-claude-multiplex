@@ -19,6 +19,18 @@ export const OutboundReplyMsg = z.object({
 });
 export type OutboundReplyMsg = z.infer<typeof OutboundReplyMsg>;
 
+export const OutboundMediaMsg = z.object({
+  type: z.literal("outbound-media"),
+  /** Local file path to send. */
+  filePath: z.string().min(1),
+  to: z.string().optional(),
+  /** Explicit kind override: image | video | file. Inferred from extension when omitted. */
+  kind: z.enum(["image", "video", "file"]).optional(),
+  /** Optional text caption sent before the media. */
+  caption: z.string().optional(),
+});
+export type OutboundMediaMsg = z.infer<typeof OutboundMediaMsg>;
+
 export const HeartbeatMsg = z.object({
   type: z.literal("heartbeat"),
 });
@@ -59,6 +71,7 @@ export type CancelRequestMsg = z.infer<typeof CancelRequestMsg>;
 export const IpcMessage = z.discriminatedUnion("type", [
   RegisterMsg,
   OutboundReplyMsg,
+  OutboundMediaMsg,
   HeartbeatMsg,
   InboundMessageMsg,
   CommandAckMsg,

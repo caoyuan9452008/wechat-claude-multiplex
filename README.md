@@ -25,10 +25,11 @@
 - 长任务自动进度推送（每 2 分钟）
 - Claude 可主动调用 `progress` 报告进展
 - `/stop` 远程停止当前任务
+- **图片/文件/视频传输** -- Claude 可通过 `send_media` 工具发送本地文件/URL 到微信（AES-128-ECB 加密上传官方 CDN，单文件上限 20MB）；微信发来的图片/文件/视频自动下载解密到本地目录，路径注入消息供 Claude 读取
 - 走微信官方 iLink (ClawBot) 协议，不用逆向
 - 第一个窗口自动拉起 Router，最后一个关闭后 60s 自动退出
 - Windows 优先，Linux/macOS 支持
-- 45+ 单元/集成测试
+- 53 单元/集成测试
 
 ## 架构
 
@@ -125,6 +126,7 @@ claude --dangerously-load-development-channels server:ccwm --dangerously-skip-pe
 | `/current` | 查看当前选中的窗口 | `/current` |
 | `/stop` | 停止当前窗口的任务 | `/stop` |
 | *(普通文字)* | 发送到当前粘性会话窗口 | `帮我看下 config.ts` |
+| *(图片/文件/视频)* | 自动下载解密到 `~/.ccwm/media/`，路径注入消息 | 消息形如 `[图片: C:\...\a.jpg]` |
 
 ## 数据目录
 
@@ -176,7 +178,7 @@ claude --dangerously-load-development-channels server:ccwm --dangerously-skip-pe
 
 ```bash
 npm install          # 安装依赖
-npm test             # 运行测试（46 个）
+npm test             # 运行测试（53 个）
 npm run typecheck    # 类型检查
 npm run build        # 编译
 ```
@@ -186,7 +188,7 @@ npm run build        # 编译
 ```
 src/
   bin/               # 入口：login.ts, mcp.ts, router.ts
-  channel/           # 微信通道：iLink 适配器、类型定义
+  channel/           # 微信通道：iLink 适配器、类型定义、cdn.ts（CDN 上传/下载/AES 加解密）
   protocol/          # IPC 协议：消息帧、消息类型
   router/            # Router 核心：命令、注册表、IPC Server、守护进程
   util/              # 工具：配置、日志

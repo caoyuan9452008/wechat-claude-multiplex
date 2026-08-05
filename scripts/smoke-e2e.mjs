@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 
-const PROJECT = process.cwd(); // D:/AI Project/cc-wechat-multiplex
+const PROJECT = process.cwd(); // run from the project root
 
 // Import from built dist (proves the shipped artifacts work)
 const { IpcClient } = await import("file://" + path.resolve(PROJECT, "dist/window/ipc-client.js").replace(/\\/g, "/"));
